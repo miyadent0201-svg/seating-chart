@@ -206,8 +206,8 @@ function toast(m){toastMsg=m;clearTimeout(toastTimer);toastTimer=setTimeout(func
 function sheetHtml(){
   var s=sheet,x;
   if(s.kind==='seat'){
-    x=state.seats[s.c]||{n:'',a:'',k:'a',t:0};
-    return '<h2>'+s.c+' の席</h2>'+
+    x=state.seats[s.c]||{n:'',a:'',k:(COLS.indexOf(s.c.charAt(0))%3===1?'p':'a'),t:0};
+    return '<h2>'+s.c+' の席</h2>'+(COLS.indexOf(s.c.charAt(0))%3===1?'<p>真ん中の席に座れるのは未就学児だけです。</p>':'')+
       '<label class="f" for="seat-name">氏名<input id="seat-name" type="text" autocomplete="off" enterkeyhint="next" value="'+esc(x.n)+'"></label>'+
       '<label class="f" for="seat-aff">所属病院名（空欄でもかまいません）<input id="seat-aff" type="text" autocomplete="off" enterkeyhint="done" value="'+esc(x.a)+'"></label>'+
       '<label class="f" for="seat-kind">区分<select id="seat-kind"><option value="a"'+(x.k==='a'?' selected':'')+'>大人</option><option value="e"'+(x.k==='e'?' selected':'')+'>小学生（F小）</option><option value="p"'+(x.k==='p'?' selected':'')+'>未就学（F未）</option></select></label>'+
@@ -223,8 +223,8 @@ function sheetHtml(){
   }
   if(s.kind==='import-ok'){
     var pl=s.plan,kids=s.people.filter(function(p){return p.k!=='a';}).length,ws=validate({seats:pl.seats});
-    var h='<h2>名簿を読み込みました</h2><p>'+pl.people+' 名・'+pl.clinics+' 医院（うち子ども '+kids+' 名）。同じ医院が固まり、子どもは保護者と同じ机になるように席を決めます。</p>';
-    if(pl.packed)h+='<p>人数が多いため、大人だけの机も真ん中の席まで使います。</p>';
+    var h='<h2>名簿を読み込みました</h2><p>'+pl.people+' 名・'+pl.clinics+' 医院（うち子ども '+kids+' 名）。同じ医院が固まり、子どもは保護者と同じ机になるように席を決めます。真ん中の席は未就学児だけです。</p>';
+    if(pl.packed)h+='<p>机が足りないため、一部の机は別の医院の大人2人が相席になります。</p>';
     if(pl.unplaced.length)h+='<p class="bad-text">席が足りず、次の '+pl.unplaced.length+' 名は入りませんでした：'+esc(pl.unplaced.map(function(p){return p.name;}).join('、'))+'</p>';
     if(ws.length)h+='<p class="bad-text">保護者が見つからない子どもなど、確認が必要な席が '+ws.length+' 件あります。席を決めたあと画面の上に表示されます。</p>';
     if(total())h+='<p class="bad-text">今入っている席はすべて置き換わります。</p>';
@@ -545,43 +545,30 @@ function planSeats(people){
     var f=c.fmap['f:'+p.f];if(!f){f=c.fmap['f:'+p.f]=[];c.fams.push(f);}
     f.push(p);
   });
-  function layout(d){
-    var a=d.a,k=d.k;
-    if(a.length===2)return [a[0],k[0]||null,a[1]];
-    if(a.length===1&&k.length===2)return [k[0],a[0],k[1]];
-    if(a.length===1&&k.length===1)return k[0].k==='p'?[a[0],k[0],null]:[a[0],null,k[0]];
-    if(a.length===1)return [a[0],null,null];
-    if(k.length===2)return [k[0],null,k[1]];
-    return [k[0],null,null];
-  }
-  function build(per){
-    return clinics.map(function(c){
-      var desks=[],pool=[];
-      c.fams.forEach(function(f){
-        var ad=f.filter(function(p){return p.k==='a';});
-        var kids=f.filter(function(p){return p.k==='p';}).concat(f.filter(function(p){return p.k==='e';}));
-        if(!kids.length){pool=pool.concat(ad);return;}
-        var nd=Math.max(Math.ceil(kids.length/2),Math.min(ad.length,kids.length)),ds=[],i;
-        for(i=0;i<nd;i++)ds.push({a:ad.length?[ad.shift()]:[],k:[]});
-        kids.forEach(function(kid){
-          var best=null,bs=99;
-          ds.forEach(function(d){if(d.k.length>=2)return;var sc=d.k.length*2+(d.a.length?0:1);if(sc<bs){bs=sc;best=d;}});
-          best.k.push(kid);
-        });
-        ds.forEach(function(d){if(ad.length&&d.a.length===1&&d.k.length===1)d.a.push(ad.shift());});
-        ds.forEach(function(d){desks.push(layout(d));});
-        pool=pool.concat(ad);
-      });
-      while(pool.length){
-        var take=pool.splice(0,per);
-        desks.push(take.length===3?[take[0],take[1],take[2]]:[take[0]||null,null,take[1]||null]);
-      }
-      return desks;
+  /* a desk is [side, middle, side]; only a preschooler may take the middle, and adults never sit three to a desk */
+  var plan=clinics.map(function(c){
+    var desks=[],pool=[];
+    c.fams.forEach(function(f){
+      var ad=f.filter(function(p){return p.k==='a';}),pr=f.filter(function(p){return p.k==='p';}),el=f.filter(function(p){return p.k==='e';});
+      if(!pr.length&&!el.length){pool=pool.concat(ad);return;}
+      var ds=[];
+      while(ad.length&&(pr.length||el.length))ds.push([ad.shift(),pr.shift()||null,el.shift()||null]);
+      ds.forEach(function(d){if(!d[2]&&ad.length)d[2]=ad.shift();});
+      var orphans=pr.concat(el);
+      while(orphans.length)ds.push([orphans.shift(),null,orphans.shift()||null]);
+      desks=desks.concat(ds);pool=pool.concat(ad);
     });
+    while(pool.length)desks.push([pool.shift(),null,pool.shift()||null]);
+    return desks;
+  });
+  var MAX=BLOCKS*ROWS,packed=false;
+  function count(){var n=0;plan.forEach(function(d){n+=d.length;});return n;}
+  function lone(d){return d&&d[0]&&d[0].k==='a'&&!d[1]&&!d[2];}
+  /* short of desks: let the odd adult of one clinic share a desk with the odd adult of the next clinic */
+  for(var ci=0;ci+1<plan.length&&count()>MAX;ci++){
+    var pa=plan[ci],pb=plan[ci+1],la=pa[pa.length-1],lb=pb[pb.length-1];
+    if(lone(la)&&lone(lb)){la[2]=lb[0];pb.pop();packed=true;ci++;}
   }
-  function count(pl){var n=0;pl.forEach(function(d){n+=d.length;});return n;}
-  var MAX=BLOCKS*ROWS,plan=build(2),packed=false;
-  if(count(plan)>MAX){plan=build(3);packed=true;}
   var seats={},idx=0,unplaced=[];
   plan.forEach(function(desks){
     desks.forEach(function(d){
@@ -602,6 +589,7 @@ function validate(st){
   for(var r=0;r<ROWS;r++)for(var b=0;b<BLOCKS;b++){
     var codes=[codeAt(b,0,r),codeAt(b,1,r),codeAt(b,2,r)],ss=codes.map(function(c){return st.seats[c]||null;});
     var occ=ss.filter(function(x){return x;});
+    if(ss[1]&&ss[1].k!=='p')w.push({code:codes[1],msg:ss[1].n+'：真ん中の席に座れるのは未就学児だけです'});
     ss.forEach(function(s,pos){
       if(!s||s.k==='a')return;
       var fk=famKey(s),ok;
